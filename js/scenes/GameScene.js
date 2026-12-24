@@ -54,6 +54,7 @@ class GameScene extends Phaser.Scene {
     this.shieldHits = 0;
     this.beamCharges = 0;  // レアアイテム: ビーム砲の残り回数
     this._beamUntil  = 0;  // ビーム発射中の終了時刻
+    this._shieldSprite = null; // 同上（残っていると2回目のプレイからバリアの輪が見えない）
     this._beam       = null; // 波動砲スプライト（再スタート時に破棄済み参照を残さない）
     this._nextFireAt = 0;
     this.waveTimers = {};
@@ -648,11 +649,15 @@ class GameScene extends Phaser.Scene {
 
     this._strips = [];
     this._m7ScrollV = 0;
+    // TileSprite は1本ごとに背景画像を丸ごと(1024×2048)複製する。120本で約1GBになるため、
+    // 1本目だけ本物の画像で作り、2本目以降は小さな仮画像で作ってから1本目の複製を共有する。
+    let first = null;
     for (let i = 0; i < n; i++) {
       const yTop = i * h;
       const yMid = yTop + h / 2;
       const scale = ((yMid - yh) / (PLAY_H - yh)) * BALANCE.m7BottomScale;
-      const st = this.add.tileSprite(GW / 2, yMid, GW, h, texKey).setDepth(0);
+      const st = this.add.tileSprite(GW / 2, yMid, GW, h, first ? '__WHITE' : texKey).setDepth(0);
+      if (first) this._shareTile(st, first); else first = st;
       st.tileScaleX = scale;
       st.tileScaleY = scale;
       st._baseOff = V(yTop);            // この帯の上端が見せるテクスチャ行
@@ -660,6 +665,17 @@ class GameScene extends Phaser.Scene {
       st.tilePositionX = (srcW - GW / scale) / 2; // 横は中央を見る（足りない分はラップ）
       this._strips.push(st);
     }
+  }
+
+  // 帯 st が、帯 src の持っている背景画像を使うようにする（見た目は同じで、画像の複製だけを省く）。
+  // Phaser 3.70 の TileSprite の内部（fillPattern など）に触るので、Phaser を上げるときは要確認。
+  _shareTile(st, src) {
+    if (st.renderer && st.renderer.gl) st.renderer.deleteTexture(st.fillPattern);
+    st.displayTexture = src.displayTexture;
+    st.displayFrame = src.displayFrame;
+    st.potWidth = src.potWidth;
+    st.potHeight = src.potHeight;
+    st.fillPattern = src.fillPattern;
   }
 
   // 格子模様のデバッグ用テクスチャ（遠近の歪み・スクロール・継ぎ目の確認用）
@@ -712,10 +728,10 @@ class GameScene extends Phaser.Scene {
     this.player = this.physics.add.sprite(GW / 2, PLAY_H - 60, 'player_img');
     this.player.setCollideWorldBounds(false);
     this.player.setDepth(10);
-    this.player.setScale(0.0586); // 1024px → 約60px表示
+    this.player.setScale(PLAYER_SCALE); // 256px → 約60px表示
     // 当たり判定は車体に合わせ控えめに（テクスチャ座標で指定）
-    this.player.body.setSize(560, 760);
-    this.player.body.setOffset(232, 132);
+    this.player.body.setSize(140, 190);
+    this.player.body.setOffset(58, 33);
   }
 
   _makeGroups() {
@@ -728,6 +744,7 @@ class GameScene extends Phaser.Scene {
 
   _makeUI() {
     // ─ スコア・タイマー（上部）
+    this._shownScore = 0; // いま画面に出ているスコア
     this._scoreText = TXT(this, 10, 10, 'SCORE: 0', {
       fontSize: '16px', fontFamily: 'sans-serif', color: '#ffffff',
     }).setDepth(30);
@@ -1476,14 +1493,23 @@ class GameScene extends Phaser.Scene {
     this._spawnEnemyBullet(e.x, e.y + offY, Math.cos(a) * speed, Math.sin(a) * speed, col);
   }
 
+  // 文字と色を変える。setColor は同じ色でも文字の画像を作り直すので、色が変わったときだけ呼ぶ
+  _setLabel(t, str, color) {
+    t.setText(str);
+    if (t.style.color !== color) t.setColor(color);
+  }
+
   _updateUI() {
-    this._scoreText.setText('SCORE: ' + this.score.toLocaleString());
+    if (this.score !== this._shownScore) {
+      this._shownScore = this.score;
+      this._scoreText.setText('SCORE: ' + this.score.toLocaleString());
+    }
 
     // 進行表示（WAVE x/4 ・ BOSS x/4）
     if (this.bossActive && this.boss) {
-      this._timerText.setText('BOSS ' + this.boss.phase + '/4').setColor('#ff5555');
+      this._setLabel(this._timerText, 'BOSS ' + this.boss.phase + '/4', '#ff5555');
     } else {
-      this._timerText.setText('WAVE ' + (this.waveIndex + 1) + '/4').setColor('#ffffff');
+      this._setLabel(this._timerText, 'WAVE ' + (this.waveIndex + 1) + '/4', '#ffffff');
     }
 
     const hpRatio = Phaser.Math.Clamp(this.playerHP / this.playerMaxHP, 0, 1);
@@ -1499,7 +1525,7 @@ class GameScene extends Phaser.Scene {
     if (this.heartLv > 0) pt += ' ♥' + this.heartLv;
     if (this.shieldHits > 0) pt += ' 🛡' + this.shieldHits;
     const beaming = this.time.now < this._beamUntil;
-    this._powerText.setText(pt).setColor(
+    this._setLabel(this._powerText, pt,
       beaming ? '#66eaff' : this.heartLv > 0 ? '#ff6b9d' : this.bigLv > 0 ? '#ff80ab' : this.spreadLv > 0 ? '#ffb060' : '#ffcc00'
     );
 
@@ -1688,8 +1714,11 @@ class GameScene extends Phaser.Scene {
       .setStrokeStyle(3, col, 0.9).setDepth(12);
     this.tweens.add({ targets: ring, radius: 46, alpha: 0, duration: 380,
       onComplete: () => ring.destroy() });
-    this.tweens.add({ targets: this.player, scaleX: this.player.scaleX * 1.28,
-      scaleY: this.player.scaleY * 1.28, duration: 110, yoyo: true });
+    // 続けて取ったとき、ふくらんだ途中の大きさが基準になって大きいまま戻らなくなるのを防ぐ
+    this.tweens.killTweensOf(this.player);
+    this.player.setScale(PLAYER_SCALE);
+    this.tweens.add({ targets: this.player, scaleX: PLAYER_SCALE * 1.28,
+      scaleY: PLAYER_SCALE * 1.28, duration: 110, yoyo: true });
   }
 
   // ─── DAMAGE / SCORE / EFFECTS ──────────────────────────

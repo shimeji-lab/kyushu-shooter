@@ -51,7 +51,10 @@ function mkButton(scene, x, y, label, opts) {
   return cont;
 }
 
-const VERSION = 'v0.13.0';
+const VERSION = 'v0.13.1';
+
+// 自機の表示倍率（画像256px → 約60px）
+const PLAYER_SCALE = 0.2344;
 
 // カラーパレット
 const C = {
@@ -171,7 +174,7 @@ const SHOT = {
 const STAGES = [
   {
     key: 'kumamoto', name: '熊本', bgKey: 'bg_kumamoto3',
-    bgFile: 'img/kumamoto_background3.png',
+    bgFile: 'img/kumamoto_background3.webp',
     waves: STAGE_WAVES, bossHpFactors: BOSS_HP_FACTORS,
   },
 ];

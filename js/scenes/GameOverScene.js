@@ -84,11 +84,12 @@ class GameOverScene extends Phaser.Scene {
     });
   }
 
-  update() {
+  update(time, delta) {
+    const f = Math.min(delta, 50) / 16.667; // 画面の書き換え回数(60/120回)が違っても同じ速さで流す
     this._starGfx.clear();
     this._starGfx.fillStyle(C.STAR, 0.7);
     for (const s of this._stars) {
-      s.y += s.speed;
+      s.y += s.speed * f;
       if (s.y > GH) s.y -= GH;
       this._starGfx.fillRect(s.x, s.y, s.size, s.size);
     }
